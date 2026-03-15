@@ -85,7 +85,7 @@ def test_create_cbr(tmp_path):
     # create a few files
     for i in range(3):
         (folder / f"page{i}.jpg").write_text("data")
-    output = str(tmp_path / "test.cbr")
+    output = str(tmp_path / "test.cbz")
     create_cbr(str(folder), output)
     assert os.path.exists(output)
     # ensure zip structure
@@ -111,9 +111,12 @@ def test_create_cbr(tmp_path):
             shutil.copy(url, os.path.join(dest, os.path.basename(url)))
         comics_downloader.download_image = fake_download  # type: ignore
         download_category("url", str(test_dest), None, make_cbr=True)
-        # after call, issue subfolder should be removed but cbr exists
+        # after call, issue subfolder should be removed but cbz exists
+        # The folder name should match the new format: name_issue_(jahr)
+        # Since folder is named "issue", the slug will be "issue", issue will be "unknown", year will be "unknown"
+        expected_name = "issue_unknown_(unknown).cbz"
         assert not (test_dest / os.path.basename(str(folder))).exists()
-        assert (test_dest / f"issue.cbr").exists()
+        assert (test_dest / expected_name).exists()
     finally:
         comics_downloader.extract_comic_links = orig_links
         comics_downloader.extract_image_from_comic = orig_imgs

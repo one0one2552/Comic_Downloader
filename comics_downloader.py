@@ -29,8 +29,15 @@ def sanitize_filename(name: str) -> str:
     # decode URL-encoded characters and replace spaces
     name = unquote(name)
     name = name.replace(" ", "_")
-    # remove any remaining path separators or invalid characters
-    return re.sub(r"[\\/:*?\"<>|]", "_", name)
+    # remove any remaining path separators or invalid characters (Windows forbidden)
+    # and also =, &, ?, %, #, ;, etc. for extra safety
+    name = re.sub(r"[\\/:*?\"<>|=&#%?;]", "_", name)
+    # Windows verbietet auch Namen, die mit Punkt oder Leerzeichen enden
+    name = name.rstrip(". ")
+    # Optional: begrenze die Länge (z.B. 120 Zeichen)
+    if len(name) > 120:
+        name = name[:120]
+    return name
 
 
 def download_image(url: str, dest_folder: str):
@@ -63,10 +70,10 @@ def extract_comic_links(category_url: str) -> list[str]:
     links = []
     seen = set()
     page = 1
-    # the URLs look like ".../the-walking-dead-deluxe-131-2026/" etc;
-    # allow any non-slash characters after the slug so we don't miss
-    # hyphenated year suffixes.
-    pattern = re.compile(r"https?://readallcomics\.com/the-walking-dead-deluxe-[^/]+/")
+    # Dynamisch den Slug aus der Kategorie-URL extrahieren
+    from urllib.parse import urlparse
+    slug = urlparse(category_url).path.strip("/").split("/")[-1]
+    pattern = re.compile(rf"https?://readallcomics\.com/{re.escape(slug)}-[^/]+/")
     while True:
         url = category_url
         if page > 1:
@@ -119,11 +126,11 @@ def extract_image_from_comic(comic_url: str) -> list[str]:
 
 
 def parse_issue_number(url: str) -> int | None:
-    """Extract the main issue number from a comic URL.
+    """Extract the main issue number from a comic URL (all categories).
 
-    For example, "...-131-2026/" -> 131. Returns None if not found.
+    For example, "...-131-2026/" or "...-012-2025/" -> 131 bzw. 12. Returns None if not found.
     """
-    m = re.search(r"the-walking-dead-deluxe-(\d+)", url)
+    m = re.search(r"-(\d+)(?:-\d{4})?/?$", url)
     if m:
         return int(m.group(1))
     return None
@@ -151,7 +158,7 @@ def filter_by_range(links: list[str], range_str: str) -> list[str]:
 
 
 def create_cbr(folder: str, output_file: str):
-    """Make a zip archive of the folder and rename to .cbr."""
+    """Make a zip archive of the folder and rename to .cbz."""
     import zipfile
 
     zip_path = output_file + ".zip"
@@ -165,8 +172,15 @@ def create_cbr(folder: str, output_file: str):
     if os.path.exists(output_file):
         os.remove(output_file)
     os.replace(zip_path, output_file)
-    print(f"created CBR {output_file}")
+    print(f"created CBZ {output_file}")
 
+
+def extract_year_from_url(url: str) -> str | None:
+    """Extract the year from a comic URL, e.g. ...-131-2026/ -> 2026."""
+    m = re.search(r"-(\d{4})/?$", url)
+    if m:
+        return m.group(1)
+    return None
 
 def download_category(category_url: str, dest: str, range_str: str | None = None, make_cbr: bool = False):
     os.makedirs(dest, exist_ok=True)
@@ -176,8 +190,14 @@ def download_category(category_url: str, dest: str, range_str: str | None = None
     print(f"found {len(comics)} comics to download")
     for url in comics:
         issue = parse_issue_number(url) or "unknown"
-        slug = sanitize_filename(os.path.basename(url.rstrip("/")))
-        subdir = os.path.join(dest, slug)
+        year = extract_year_from_url(url) or "unknown"
+        # Extract base name (without issue and year)
+        base = os.path.basename(url.rstrip("/"))
+        # Remove trailing -issue(-year) from base
+        base_name = re.sub(r"-\d+(-\d{4})?$", "", base)
+        slug = sanitize_filename(base_name)
+        folder_name = f"{slug}_{issue}_({year})"
+        subdir = os.path.join(dest, folder_name)
         os.makedirs(subdir, exist_ok=True)
         imgs = extract_image_from_comic(url)
         if not imgs:
@@ -186,8 +206,8 @@ def download_category(category_url: str, dest: str, range_str: str | None = None
         for img in imgs:
             download_image(img, subdir)
         if make_cbr:
-            cbr_path = os.path.join(dest, f"{slug}.cbr")
-            create_cbr(subdir, cbr_path)
+            cbz_path = os.path.join(dest, f"{folder_name}.cbz")
+            create_cbr(subdir, cbz_path)
             # remove the directory to leave only the archive
             try:
                 import shutil
@@ -202,7 +222,7 @@ if __name__ == "__main__":
     parser.add_argument("url", help="URL of the category page")
     parser.add_argument("-o", "--output", default="comics", help="output directory")
     parser.add_argument("--range", help="range of episodes to download (e.g. 1-5)")
-    parser.add_argument("--cbr", action="store_true", help="create a .cbr archive for each issue")
+    parser.add_argument("--cbz", action="store_true", help="create a .cbz archive for each issue")
     args = parser.parse_args()
 
-    download_category(args.url, args.output, args.range, make_cbr=args.cbr)
+    download_category(args.url, args.output, args.range, make_cbr=args.cbz)
